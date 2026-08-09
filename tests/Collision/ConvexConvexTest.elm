@@ -160,6 +160,42 @@ addContacts =
                     |> List.map (\c -> ContactId.featureString c.featureKey)
                     |> List.sort
                     |> Expect.equal [ "-f3-f5-v5", "-f3-f5-v6" ]
+        , test "deep cone-block overlap does not lose all contacts after face clipping" <|
+            -- Captured from a deterministic scan. SAT reports overlap throughout
+            -- this pose range, but the face clip returns no points for roughly
+            -- 0.07–0.12 units of inward travel before contacts reappear.
+            \_ ->
+                let
+                    cone =
+                        Convex.fromCone 12 0.9 1.4
+                            |> Convex.placeIn
+                                (Transform3d.atOrigin
+                                    |> Transform3d.rotateAroundOwn Vec3.xAxis 1.7627530931247106
+                                    |> Transform3d.rotateAroundOwn Vec3.yAxis -2.1209585521513104
+                                    |> Transform3d.rotateAroundOwn Vec3.zAxis 1.0244321665459966
+                                )
+
+                    block =
+                        Convex.fromBlock 1.5 1 2
+                            |> Convex.placeIn
+                                (Transform3d.atPoint
+                                    { x = -1.6768007839483838
+                                    , y = -0.39327759549452906
+                                    , z = 1.5234062992606798
+                                    }
+                                    |> Transform3d.rotateAroundOwn Vec3.xAxis -2.2492278388076747
+                                    |> Transform3d.rotateAroundOwn Vec3.yAxis -3.01285597352176
+                                    |> Transform3d.rotateAroundOwn Vec3.zAxis 0.7906972472569896
+                                )
+                in
+                case Collision.ConvexConvex.findSeparatingAxis cone block of
+                    Nothing ->
+                        Expect.fail "test setup no longer overlaps according to SAT"
+
+                    Just _ ->
+                        Collision.ConvexConvex.addContacts 0 cone block []
+                            |> List.isEmpty
+                            |> Expect.equal False
         ]
 
 

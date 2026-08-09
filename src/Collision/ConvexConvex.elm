@@ -105,9 +105,9 @@ dispatchBestFaces shapeKey convex1 convex2 winner contacts =
             picked.id1
             picked.id2
             picked.face1
-            convex1.vertexBuffer
             picked.face2
-            convex2.vertexBuffer
+            convex1
+            convex2
             reversedSeparatingAxis
             contacts
 
@@ -162,16 +162,16 @@ addEdgeContact shapeKey axis featureKey edge1 buffer1 edge2 buffer2 contacts =
         :: contacts
 
 
-clipTwoFaces : Int -> Int -> Int -> Face -> VertexBuffer -> Face -> VertexBuffer -> Vec3 -> List Contact -> List Contact
-clipTwoFaces shapeKey faceId1 faceId2 face faceBuffer incidentFace incidentBuffer separatingAxis contacts =
+clipTwoFaces : Int -> Int -> Int -> Face -> Face -> Convex -> Convex -> Vec3 -> List Contact -> List Contact
+clipTwoFaces shapeKey faceId1 faceId2 face incidentFace convex1 convex2 separatingAxis contacts =
     let
         -- only the two contacting faces are materialised
         referenceVertices =
-            Convex.faceVertices faceBuffer face
+            Convex.faceVertices convex1.vertexBuffer face
 
         -- vertices carry buffer indices as warm-start keys through the clip
         incidentPolygon =
-            Convex.indexedFaceVertices incidentBuffer incidentFace
+            Convex.indexedFaceVertices convex2.vertexBuffer incidentFace
 
         point =
             case referenceVertices of
@@ -183,18 +183,49 @@ clipTwoFaces shapeKey faceId1 faceId2 face faceBuffer incidentFace incidentBuffe
 
         facePlaneConstant =
             -(Vec3.dot face.normal point)
+
+        points =
+            Manifold.reduce face.normal
+                facePlaneConstant
+                (clipAgainstAdjacentFaces face.normal referenceVertices incidentPolygon)
     in
-    emitManifold shapeKey
-        faceId1
-        faceId2
-        separatingAxis
-        face.normal
-        facePlaneConstant
-        (Manifold.reduce face.normal
-            facePlaneConstant
-            (clipAgainstAdjacentFaces face.normal referenceVertices incidentPolygon)
-        )
-        contacts
+    case points of
+        [] ->
+            addUnbiasedEdgeContact shapeKey convex1 convex2 contacts
+
+        _ ->
+            emitManifold shapeKey
+                faceId1
+                faceId2
+                separatingAxis
+                face.normal
+                facePlaneConstant
+                points
+                contacts
+
+
+{-| A face SAT winner can clip to no points when the incident polygon lies
+outside the reference face's side planes. In that rare case, retry edge SAT
+without the face-bias cutoff so a valid edge witness can reach the solver.
+-}
+addUnbiasedEdgeContact : Int -> Convex -> Convex -> List Contact -> List Contact
+addUnbiasedEdgeContact shapeKey convex1 convex2 contacts =
+    case findEdgeSAT convex1 convex2 Const.maxNumber of
+        EdgeBeats _ axis featureKey edge1 edge2 _ _ ->
+            addEdgeContact shapeKey
+                axis
+                featureKey
+                edge1
+                convex1.vertexBuffer
+                edge2
+                convex2.vertexBuffer
+                contacts
+
+        EdgeSeparates _ _ _ _ _ _ _ ->
+            contacts
+
+        NoEdgeBeats _ _ _ _ _ _ _ ->
+            contacts
 
 
 emitManifold : Int -> Int -> Int -> Vec3 -> Vec3 -> Float -> List ( Int, Vec3 ) -> List Contact -> List Contact
