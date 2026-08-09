@@ -68,8 +68,8 @@ type alias Body =
 
 
 {-| Static, construction-time properties grouped out of `Body` so the per-frame
-mutators (`{ body | … }`) update a record under V8's 20-field fast-property
-limit and stay out of slow dictionary mode. Never mutated after construction.
+mutators can rebuild a compact record under V8's 20-field fast-property limit
+and stay out of slow dictionary mode. Never mutated after construction.
 -}
 type alias Geometry =
     { volume : Float -- net volume: solid shapes minus void shapes (m³)
@@ -372,10 +372,25 @@ applyForce force point body =
             torque =
                 Vec3.cross relativePoint force
         in
-        { body
-            | force = Vec3.add body.force force
-            , torque = Vec3.add body.torque torque
-            , sleepTime = 0
+        { id = body.id
+        , kindInt = body.kindInt
+        , transform3d = body.transform3d
+        , centerOfMassTransform3d = body.centerOfMassTransform3d
+        , velocity = body.velocity
+        , angularVelocity = body.angularVelocity
+        , mass = body.mass
+        , geometry = body.geometry
+        , worldShapesWithMaterials = body.worldShapesWithMaterials
+        , force = Vec3.add body.force force
+        , torque = Vec3.add body.torque torque
+        , linearDamping = body.linearDamping
+        , angularDamping = body.angularDamping
+        , invMass = body.invMass
+        , invInertia = body.invInertia
+        , invInertiaWorld = body.invInertiaWorld
+        , linearLock = body.linearLock
+        , angularLock = body.angularLock
+        , sleepTime = 0
         }
 
 
@@ -385,7 +400,26 @@ applyTorque torque body =
         body
 
     else
-        { body | torque = Vec3.add body.torque torque, sleepTime = 0 }
+        { id = body.id
+        , kindInt = body.kindInt
+        , transform3d = body.transform3d
+        , centerOfMassTransform3d = body.centerOfMassTransform3d
+        , velocity = body.velocity
+        , angularVelocity = body.angularVelocity
+        , mass = body.mass
+        , geometry = body.geometry
+        , worldShapesWithMaterials = body.worldShapesWithMaterials
+        , force = body.force
+        , torque = Vec3.add body.torque torque
+        , linearDamping = body.linearDamping
+        , angularDamping = body.angularDamping
+        , invMass = body.invMass
+        , invInertia = body.invInertia
+        , invInertiaWorld = body.invInertiaWorld
+        , linearLock = body.linearLock
+        , angularLock = body.angularLock
+        , sleepTime = 0
+        }
 
 
 applyAngularImpulse : Vec3 -> Body -> Body
@@ -401,13 +435,29 @@ applyAngularImpulse angularImpulse body =
             { angularVelocity, invInertiaWorld } =
                 body
         in
-        { body
-            | angularVelocity =
-                { x = angularVelocity.x + invInertiaWorld.m11 * x + invInertiaWorld.m12 * y + invInertiaWorld.m13 * z
-                , y = angularVelocity.y + invInertiaWorld.m21 * x + invInertiaWorld.m22 * y + invInertiaWorld.m23 * z
-                , z = angularVelocity.z + invInertiaWorld.m31 * x + invInertiaWorld.m32 * y + invInertiaWorld.m33 * z
-                }
-            , sleepTime = 0
+        { id = body.id
+        , kindInt = body.kindInt
+        , transform3d = body.transform3d
+        , centerOfMassTransform3d = body.centerOfMassTransform3d
+        , velocity = body.velocity
+        , angularVelocity =
+            { x = angularVelocity.x + invInertiaWorld.m11 * x + invInertiaWorld.m12 * y + invInertiaWorld.m13 * z
+            , y = angularVelocity.y + invInertiaWorld.m21 * x + invInertiaWorld.m22 * y + invInertiaWorld.m23 * z
+            , z = angularVelocity.z + invInertiaWorld.m31 * x + invInertiaWorld.m32 * y + invInertiaWorld.m33 * z
+            }
+        , mass = body.mass
+        , geometry = body.geometry
+        , worldShapesWithMaterials = body.worldShapesWithMaterials
+        , force = body.force
+        , torque = body.torque
+        , linearDamping = body.linearDamping
+        , angularDamping = body.angularDamping
+        , invMass = body.invMass
+        , invInertia = body.invInertia
+        , invInertiaWorld = body.invInertiaWorld
+        , linearLock = body.linearLock
+        , angularLock = body.angularLock
+        , sleepTime = 0
         }
 
 
