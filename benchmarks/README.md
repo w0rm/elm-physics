@@ -1,4 +1,34 @@
-# Elm Performance Rules
+# Benchmarks
+
+This directory contains two complementary benchmark layers:
+
+- `src/` contains browser-based microbenchmarks powered by
+  `elm-explorations/benchmark`.
+- `profiling/` contains the canonical headless 125-box scene. It measures the
+  complete `Physics.simulate` pipeline under Node and reports contact and
+  stability metrics alongside elapsed time.
+
+Run `./check.sh` to compile every microbenchmark, compile the full-scene worker
+with normal Elm optimization, and execute a zero-step runner smoke test.
+
+To run a microbenchmark, compile its module without `--optimize` and open the
+generated HTML file:
+
+```sh
+cd benchmarks
+elm make src/ConvexConvex.elm --output=/tmp/convex-convex.html
+```
+
+The collision and placement modules intentionally retain active
+`Benchmark.compare` scaffolding. Their baseline callback initially calls the
+current implementation as a placeholder; replace that callback with the
+candidate or historical implementation before recording A/B results. An
+untouched comparison is only a compile/runner smoke check.
+
+See [`profiling/README.md`](profiling/README.md) for full-scene timing, CPU, GC,
+heap, and paired A/B commands.
+
+## Elm Performance Rules
 
 When writing or reviewing Elm code in this repo, apply these performance rules to avoid slow JavaScript output, and then check if the tests pass:
 
@@ -27,4 +57,3 @@ When writing or reviewing Elm code in this repo, apply these performance rules t
 12. **Minimize `Just wrappers`** use `(Just value) as passThroug ->` in  and then return `passThrough` from the case of, instead of returning `(Just value)`.
 
 13. **Prefer Int keys over built String keys for hot-path Dicts** — A `Dict String` keyed by a concatenated id (e.g. `prefix ++ "-" ++ String.fromInt n`) pays string-construction allocation *every frame* plus slower string comparison inside `Dict.get`/`insertHelp`. When the key components have bounded ranges, pack them into a single `Int` and use `Dict Int`: it removes the per-frame key allocation and hits the numeric fast path in the comparison kernel.
-

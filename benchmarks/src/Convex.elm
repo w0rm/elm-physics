@@ -27,12 +27,10 @@ placeIn =
                 |> Transform3d.rotateAroundOwn Vec3.xAxis (pi / 20)
     in
     Benchmark.compare "placeIn"
-        "baseline"
+        "baseline placeholder"
         (\_ ->
-            {- Convex.placeInOld -}
+            -- Replace with the baseline implementation under test.
             Convex.placeIn transform sampleHull
         )
         "latest code"
-        (\_ ->
-            Convex.placeIn transform sampleHull
-        )
+        (\_ -> Convex.placeIn transform sampleHull)

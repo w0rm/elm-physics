@@ -497,14 +497,14 @@ constraintWarmStartEntries tangentSign constraints acc =
     iterations, from the stored pre-solve approach velocities.
 
 -}
-step : Int -> SolverBody id -> Array (SolverBody id) -> List (EquationsGroup id) -> ( Array (SolverBody id), List (EquationsGroup id), Int )
-step remainingIterations prevBody1 solverBodies currentEquationsGroups =
+step : Int -> SolverBody id -> SolverBody id -> Array (SolverBody id) -> List (EquationsGroup id) -> StepResult id
+step remainingIterations cached1 cached2 solverBodies currentEquationsGroups =
     let
         pass1 =
-            sweep NonFrictionPhase prevBody1 solverBodies [] currentEquationsGroups 0
+            sweep NonFrictionPhase cached1 cached2 solverBodies [] currentEquationsGroups 0
 
         pass2 =
-            sweep FrictionPhase pass1.prevBody1 pass1.solverBodies [] (List.reverse pass1.groups) 0
+            sweep FrictionPhase pass1.cached1 pass1.cached2 pass1.solverBodies [] (List.reverse pass1.groups) 0
 
         forwardResult =
             List.reverse pass2.groups
@@ -513,32 +513,54 @@ step remainingIterations prevBody1 solverBodies currentEquationsGroups =
             pass1.deltalambdaTot + pass2.deltalambdaTot
     in
     if remainingIterations == 1 then
-        ( Array.set pass2.prevBody1.body.id pass2.prevBody1 pass2.solverBodies, forwardResult, 0 )
+        { cached1 = pass2.cached1
+        , cached2 = pass2.cached2
+        , groups = forwardResult
+        , solverBodies = pass2.solverBodies
+        , remainingIterations = 0
+        }
 
     else if deltaTot - Const.solverTolerance < 0 then
-        ( Array.set pass2.prevBody1.body.id pass2.prevBody1 pass2.solverBodies, forwardResult, remainingIterations - 1 )
+        { cached1 = pass2.cached1
+        , cached2 = pass2.cached2
+        , groups = forwardResult
+        , solverBodies = pass2.solverBodies
+        , remainingIterations = remainingIterations - 1
+        }
 
     else
-        step (remainingIterations - 1) pass2.prevBody1 pass2.solverBodies forwardResult
+        step (remainingIterations - 1) pass2.cached1 pass2.cached2 pass2.solverBodies forwardResult
+
+
+type alias StepResult id =
+    { cached1 : SolverBody id
+    , cached2 : SolverBody id
+    , groups : List (EquationsGroup id)
+    , solverBodies : Array (SolverBody id)
+    , remainingIterations : Int
+    }
 
 
 type alias SweepResult id =
-    { prevBody1 : SolverBody id
+    { cached1 : SolverBody id
+    , cached2 : SolverBody id
     , groups : List (EquationsGroup id)
     , solverBodies : Array (SolverBody id)
     , deltalambdaTot : Float
     }
 
 
-{-| Walk every pair group in the island once in the given phase. Body-threading:
-when consecutive groups share body1, skip the Array.get/set round-trip. Groups
-accumulate in reverse.
+{-| Walk every pair group in the island once in the given phase. The previous
+group's two bodies form a tiny write-back cache: either slot can satisfy either
+side of the next group, and a dynamic body reaches the persistent Array only
+when evicted. Groups accumulate in reverse.
 -}
-sweep : Phase -> SolverBody id -> Array (SolverBody id) -> List (EquationsGroup id) -> List (EquationsGroup id) -> Float -> SweepResult id
-sweep phase prevBody1 solverBodies acc currentEquationsGroups deltalambdaTot =
+sweep : Phase -> SolverBody id -> SolverBody id -> Array (SolverBody id) -> List (EquationsGroup id) -> List (EquationsGroup id) -> Float -> SweepResult id
+sweep phase cached1 cached2 solverBodies acc currentEquationsGroups deltalambdaTot =
     case currentEquationsGroups of
         [] ->
-            { prevBody1 = prevBody1
+            { cached1 = cached1
+            , cached2 = cached2
             , groups = acc
             , solverBodies = solverBodies
             , deltalambdaTot = deltalambdaTot
@@ -552,32 +574,55 @@ sweep phase prevBody1 solverBodies acc currentEquationsGroups deltalambdaTot =
                 bodyId2 =
                     currentGroup.body2.body.id
 
-                body1 =
-                    if prevBody1.body.id - bodyId1 == 0 then
-                        prevBody1
+                cachedId1 =
+                    cached1.body.id
+
+                cachedId2 =
+                    cached2.body.id
+
+                afterFirstEviction =
+                    if (cachedId1 - bodyId1 == 0) || (cachedId1 - bodyId2 == 0) || cached1.body.kindInt /= 2 then
+                        solverBodies
 
                     else
-                        case Array.get bodyId1 solverBodies of
+                        Array.set cachedId1 cached1 solverBodies
+
+                afterEvictions =
+                    if (cachedId2 - bodyId1 == 0) || (cachedId2 - bodyId2 == 0) || cached2.body.kindInt /= 2 then
+                        afterFirstEviction
+
+                    else
+                        Array.set cachedId2 cached2 afterFirstEviction
+
+                body1 =
+                    if cachedId1 - bodyId1 == 0 then
+                        cached1
+
+                    else if cachedId2 - bodyId1 == 0 then
+                        cached2
+
+                    else
+                        case Array.get bodyId1 afterEvictions of
                             Just nextBody ->
                                 nextBody
 
                             Nothing ->
-                                prevBody1
-
-                newSolverBodies =
-                    if prevBody1.body.id - bodyId1 == 0 || prevBody1.body.kindInt /= 2 then
-                        solverBodies
-
-                    else
-                        Array.set prevBody1.body.id prevBody1 solverBodies
+                                cached1
 
                 body2 =
-                    case Array.get bodyId2 newSolverBodies of
-                        Just nextBody ->
-                            nextBody
+                    if cachedId1 - bodyId2 == 0 then
+                        cached1
 
-                        Nothing ->
-                            prevBody1
+                    else if cachedId2 - bodyId2 == 0 then
+                        cached2
+
+                    else
+                        case Array.get bodyId2 afterEvictions of
+                            Just nextBody ->
+                                nextBody
+
+                            Nothing ->
+                                cached2
 
                 groupResult =
                     case phase of
@@ -593,12 +638,8 @@ sweep phase prevBody1 solverBodies acc currentEquationsGroups deltalambdaTot =
             sweep
                 phase
                 groupResult.body1
-                (if groupResult.body2.body.kindInt == 2 then
-                    Array.set bodyId2 groupResult.body2 newSolverBodies
-
-                 else
-                    newSolverBodies
-                )
+                groupResult.body2
+                afterEvictions
                 (groupResult :: acc)
                 remainingEquationsGroups
                 groupResult.deltalambdaTot
@@ -639,15 +680,15 @@ solveOneIsland iterations fillingBody island acc =
 
             _ ->
                 let
-                    ( solvedArr, velocityGroups, remIters ) =
-                        step iterations fillingBody acc.bodies island
+                    velocity =
+                        step iterations fillingBody fillingBody acc.bodies island
 
                     pass =
-                        sweep RestitutionPhase fillingBody solvedArr [] velocityGroups 0
+                        sweep RestitutionPhase velocity.cached1 velocity.cached2 velocity.solverBodies [] velocity.groups 0
                 in
-                { bodies = Array.set pass.prevBody1.body.id pass.prevBody1 pass.solverBodies
+                { bodies = flushBody pass.cached2 (flushBody pass.cached1 pass.solverBodies)
                 , groups = List.reverse pass.groups ++ acc.groups
-                , minRemainingIterations = minInt acc.minRemainingIterations remIters
+                , minRemainingIterations = minInt acc.minRemainingIterations velocity.remainingIterations
                 }
 
 

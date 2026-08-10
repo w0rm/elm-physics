@@ -35,15 +35,13 @@ colliding =
             Convex.placeIn Transform3d.atOrigin box
     in
     Benchmark.compare "colliding"
-        "baseline"
+        "baseline placeholder"
         (\_ ->
-            {- Collision.ConvexConvex.oldAddContacts -}
+            -- Replace with the baseline implementation under test.
             Collision.ConvexConvex.addContacts 0 firstConvex secondConvex []
         )
         "latest code"
-        (\_ ->
-            Collision.ConvexConvex.addContacts 0 firstConvex secondConvex []
-        )
+        (\_ -> Collision.ConvexConvex.addContacts 0 firstConvex secondConvex [])
 
 
 separated : Benchmark
@@ -63,15 +61,13 @@ separated =
             Convex.placeIn Transform3d.atOrigin box
     in
     Benchmark.compare "separated"
-        "baseline"
+        "baseline placeholder"
         (\_ ->
-            {- Collision.ConvexConvex.oldAddContacts -}
+            -- Replace with the baseline implementation under test.
             Collision.ConvexConvex.addContacts 0 firstConvex secondConvex []
         )
         "latest code"
-        (\_ ->
-            Collision.ConvexConvex.addContacts 0 firstConvex secondConvex []
-        )
+        (\_ -> Collision.ConvexConvex.addContacts 0 firstConvex secondConvex [])
 
 
 box : Convex
