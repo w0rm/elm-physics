@@ -6,12 +6,14 @@ and statically loaded joints must settle to rest.
 -}
 
 import Angle
+import AngularSpeed
 import Axis3d
 import Block3d
 import Direction3d
 import Expect
 import Frame3d
 import Length
+import Mass
 import Physics exposing (Body, onEarth)
 import Physics.Constraint as Constraint exposing (Constraint)
 import Physics.Material as Material
@@ -102,10 +104,207 @@ constrainPair constraints id1 =
         Nothing
 
 
+{-| Run the same joint setup with two separately constructed 1 kg cubes, one
+1 m per side and the other 10 m per side. The larger cube has 100 times the
+rotational inertia. Both should have the same angular speed after one step.
+-}
+resistsSpin : String -> Constraint -> Test
+resistsSpin name constraint =
+    test name <|
+        \_ ->
+            let
+                angularSpeed size =
+                    let
+                        side =
+                            Length.meters size
+
+                        cube =
+                            Physics.block (Block3d.centeredOn Frame3d.atOrigin ( side, side, side )) Material.wood
+                                |> Physics.scaleMassTo (Mass.kilograms 1)
+                                |> Physics.setAngularVelocityTo (Vector3d.fromTuple AngularSpeed.radiansPerSecond ( 0, 0, 1 ))
+
+                        ( bodies, _ ) =
+                            Physics.simulate
+                                { onEarth | gravity = Vector3d.zero, constrain = constrainPair [ constraint ] }
+                                [ ( 0, Physics.static [] ), ( 1, cube ) ]
+                    in
+                    lookup 1 bodies |> Maybe.map (Physics.angularVelocity >> Vector3d.length >> AngularSpeed.inRadiansPerSecond)
+            in
+            case ( angularSpeed 1, angularSpeed 10 ) of
+                ( Just small, Just large ) ->
+                    Expect.all
+                        [ \_ -> large |> Expect.within (Expect.Absolute 1.0e-8) small
+                        , \_ -> large |> Expect.lessThan 0.1
+                        ]
+                        ()
+
+                _ ->
+                    Expect.fail "cube missing from simulation output"
+
+
+type Joint
+    = Hinge
+    | Lock
+
+
+jointName : Joint -> String
+jointName joint =
+    case joint of
+        Hinge ->
+            "hinge"
+
+        Lock ->
+            "lock"
+
+
+{-| Two rotated rods have off-diagonal inverse inertia in world coordinates.
+With aligned joint frames and coincident centers, one iteration should remove
+almost all constrained relative spin. Swapping the bodies must do the same.
+-}
+coupledSpin : Joint -> Test
+coupledSpin joint =
+    test (jointName joint ++ " resolves coupled angular inertia in one iteration") <|
+        \_ ->
+            let
+                rod =
+                    Physics.block
+                        (Block3d.centeredOn Frame3d.atOrigin ( Length.meters 4, Length.meters 0.2, Length.meters 0.4 ))
+                        Material.wood
+
+                a =
+                    rod
+                        |> Physics.scaleMassTo (Mass.kilograms 1)
+                        |> Physics.rotateAround Axis3d.z (Angle.degrees 37)
+
+                b =
+                    rod
+                        |> Physics.scaleMassTo (Mass.kilograms 3)
+                        |> Physics.rotateAround Axis3d.y (Angle.degrees 51)
+                        |> Physics.rotateAround Axis3d.z (Angle.degrees 23)
+                        |> Physics.setAngularVelocityTo (Vector3d.fromTuple AngularSpeed.radiansPerSecond ( 1, -2, 0.5 ))
+
+                check first second =
+                    let
+                        constraint =
+                            case joint of
+                                Lock ->
+                                    Constraint.lock (Frame3d.relativeTo (Physics.frame first) Frame3d.atOrigin)
+                                        (Frame3d.relativeTo (Physics.frame second) Frame3d.atOrigin)
+
+                                Hinge ->
+                                    Constraint.hinge (Axis3d.relativeTo (Physics.frame first) Axis3d.z)
+                                        (Axis3d.relativeTo (Physics.frame second) Axis3d.z)
+
+                        ( result, _ ) =
+                            Physics.simulate
+                                { onEarth | gravity = Vector3d.zero, collide = \_ _ -> False, solverIterations = 1, constrain = constrainPair [ constraint ] }
+                                [ ( 0, first ), ( 1, second ) ]
+                    in
+                    case ( lookup 0 result, lookup 1 result ) of
+                        ( Just firstBody, Just secondBody ) ->
+                            let
+                                ( x, y, z ) =
+                                    Vector3d.minus (Physics.angularVelocity firstBody) (Physics.angularVelocity secondBody)
+                                        |> Vector3d.toTuple AngularSpeed.inRadiansPerSecond
+                            in
+                            case joint of
+                                Hinge ->
+                                    sqrt (x * x + y * y) |> Expect.lessThan 0.05
+
+                                Lock ->
+                                    sqrt (x * x + y * y + z * z) |> Expect.lessThan 0.05
+
+                        _ ->
+                            Expect.fail "rods missing from simulation output"
+            in
+            Expect.all [ \_ -> check a b, \_ -> check b a ] ()
+
+
+{-| A half turn can leave just one frame axis unchanged. Check all three for
+a lock, and only the hinge line for a hinge (reversed directions are valid).
+-}
+recoversFromRotation : Joint -> Float -> Test
+recoversFromRotation kind degrees =
+    test (jointName kind ++ " recovers from " ++ String.fromFloat degrees ++ " degrees") <|
+        \_ ->
+            let
+                ( joint, axis ) =
+                    case kind of
+                        Lock ->
+                            ( Constraint.lock Frame3d.atOrigin Frame3d.atOrigin
+                            , Axis3d.through Point3d.origin (Direction3d.xyZ (Angle.degrees 34) (Angle.degrees 27))
+                            )
+
+                        Hinge ->
+                            ( Constraint.hinge Axis3d.z Axis3d.z, Axis3d.y )
+
+                scene =
+                    [ ( 0, Physics.static [] )
+                    , ( 1, unitBox |> Physics.scaleMassTo (Mass.kilograms 1) |> Physics.rotateAround axis (Angle.degrees degrees) )
+                    ]
+
+                after steps =
+                    run steps (constrainPair [ joint ]) scene |> lookup 1
+            in
+            case ( after 1, after 60 ) of
+                ( Just first, Just settled ) ->
+                    let
+                        frame =
+                            Physics.frame settled
+
+                        alignment =
+                            case kind of
+                                Lock ->
+                                    min (Direction3d.xComponent (Frame3d.xDirection frame))
+                                        (min (Direction3d.yComponent (Frame3d.yDirection frame))
+                                            (Direction3d.zComponent (Frame3d.zDirection frame))
+                                        )
+
+                                Hinge ->
+                                    abs (Direction3d.zComponent (Frame3d.zDirection frame))
+                    in
+                    Expect.all
+                        [ \_ -> Physics.angularVelocity first |> Vector3d.length |> AngularSpeed.inRadiansPerSecond |> Expect.atMost 80
+                        , \_ -> alignment |> Expect.greaterThan 0.99999
+                        ]
+                        ()
+
+                _ ->
+                    Expect.fail "cube missing from simulation output"
+
+
 suite : Test
 suite =
     describe "constraints"
-        [ test "pointToPoint: swinging pendulum keeps the pivots together" <|
+        [ resistsSpin "a lock resists spin equally at different cube sizes"
+            (Constraint.lock Frame3d.atOrigin Frame3d.atOrigin)
+        , resistsSpin "a hinge resists off-axis spin equally at different cube sizes"
+            (Constraint.hinge Axis3d.x Axis3d.x)
+        , coupledSpin Hinge
+        , coupledSpin Lock
+        , describe "hinge swing" (List.map (recoversFromRotation Hinge) [ 89.9, 90, 90.1, 135, 179.9 ])
+        , describe "lock orientation" (List.map (recoversFromRotation Lock) [ 89.9, 90, 120, 179.9, 180, 180.1, 270 ])
+        , test "reversed hinge axes allow free spin, including through a half turn" <|
+            \_ ->
+                let
+                    joint =
+                        Constraint.hinge Axis3d.z (Axis3d.reverse Axis3d.z)
+
+                    cube =
+                        unitBox
+                            |> Physics.rotateAround Axis3d.z (Angle.degrees 180)
+                            |> Physics.setAngularVelocityTo (Vector3d.fromTuple AngularSpeed.radiansPerSecond ( 0, 0, 4 ))
+
+                    result =
+                        run 120 (constrainPair [ joint ]) [ ( 0, Physics.static [] ), ( 1, cube ) ]
+                in
+                case lookup 1 result of
+                    Just body ->
+                        Physics.angularVelocity body |> Vector3d.zComponent |> AngularSpeed.inRadiansPerSecond |> Expect.within (Expect.Absolute 1.0e-8) 4
+
+                    Nothing ->
+                        Expect.fail "cube missing from simulation output"
+        , test "pointToPoint: swinging pendulum keeps the pivots together" <|
             \_ ->
                 let
                     -- box hanging 1 m below the anchor by its top-center point,

@@ -16,6 +16,7 @@ import Direction3d
 import Frame3d exposing (Frame3d)
 import Internal.Constraint as Internal
 import Internal.Coordinates exposing (BodyCoordinates)
+import Internal.Transform3d as Transform3d exposing (Transform3d)
 import Length exposing (Length, Meters)
 import Physics.Types as Types
 import Point3d exposing (Point3d)
@@ -90,40 +91,21 @@ lock :
     -> Frame3d Meters BodyCoordinates {}
     -> Constraint
 lock frame3d1 frame3d2 =
-    let
-        pivot1 =
-            Point3d.toMeters (Frame3d.originPoint frame3d1)
+    Internal.Lock (lockFrame frame3d1) (lockFrame frame3d2)
 
-        x1 =
-            Direction3d.unwrap (Frame3d.xDirection frame3d1)
 
-        y1 =
-            Direction3d.unwrap (Frame3d.yDirection frame3d1)
+lockFrame : Frame3d Meters BodyCoordinates {} -> Transform3d BodyCoordinates {}
+lockFrame frame =
+    Transform3d.fromOriginAndBasis
+        (Point3d.toMeters (Frame3d.originPoint frame))
+        (Direction3d.unwrap (Frame3d.xDirection frame))
+        (Direction3d.unwrap (Frame3d.yDirection frame))
+        (if Frame3d.isRightHanded frame then
+            Direction3d.unwrap (Frame3d.zDirection frame)
 
-        z1 =
-            if Frame3d.isRightHanded frame3d1 then
-                Direction3d.unwrap (Frame3d.zDirection frame3d1)
-
-            else
-                Direction3d.unwrap (Direction3d.reverse (Frame3d.zDirection frame3d1))
-
-        pivot2 =
-            Point3d.toMeters (Frame3d.originPoint frame3d2)
-
-        x2 =
-            Direction3d.unwrap (Frame3d.xDirection frame3d2)
-
-        y2 =
-            Direction3d.unwrap (Frame3d.yDirection frame3d2)
-
-        z2 =
-            if Frame3d.isRightHanded frame3d2 then
-                Direction3d.unwrap (Frame3d.zDirection frame3d2)
-
-            else
-                Direction3d.unwrap (Direction3d.reverse (Frame3d.zDirection frame3d2))
-    in
-    Internal.Lock pivot1 x1 y1 z1 pivot2 x2 y2 z2
+         else
+            Direction3d.unwrap (Direction3d.reverse (Frame3d.zDirection frame))
+        )
 
 
 {-| Keep the centers of mass of two bodies at the constant distance

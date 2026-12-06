@@ -26,6 +26,7 @@ module Internal.Transform3d exposing
     , rotate
     , rotateAroundOwn
     , rotateBy
+    , rotationError
     , translateBy
     )
 
@@ -370,6 +371,26 @@ relativeOrientation (Orientation3d ax ay az aw) (Orientation3d bx by bz bw) =
         (-q1x * bz + q1y * bw + q1z * bx + aw * by)
         (q1x * by - q1y * bx + q1z * bw + aw * bz)
         (-q1x * bx - q1y * by - q1z * bz + aw * bw)
+
+
+{-| Angular error from the first frame to the second in their shared coordinates.
+Twice the vector part of the shortest relative quaternion is axis × 2 sin(angle/2).
+It agrees with the rotation vector near zero and stays finite at a half turn.
+-}
+rotationError : Transform3d coordinates a -> Transform3d coordinates b -> Vec3
+rotationError (Transform3d _ (Orientation3d ax ay az aw)) (Transform3d _ b) =
+    let
+        (Orientation3d x y z w) =
+            mul b (Orientation3d -ax -ay -az aw)
+
+        scale =
+            if w < 0 then
+                -2
+
+            else
+                2
+    in
+    { x = scale * x, y = scale * y, z = scale * z }
 
 
 orientation : Transform3d coordinates defines -> Mat3

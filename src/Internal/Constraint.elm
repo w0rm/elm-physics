@@ -9,7 +9,7 @@ import Internal.Vector3 exposing (Vec3)
 type Constraint coordinates
     = PointToPoint Vec3 Vec3
     | Hinge Vec3 Vec3 Vec3 Vec3
-    | Lock Vec3 Vec3 Vec3 Vec3 Vec3 Vec3 Vec3 Vec3
+    | Lock (Transform3d coordinates {}) (Transform3d coordinates {})
     | Distance Float
 
 
@@ -32,16 +32,10 @@ relativeToCenterOfMass centerOfMassFrame3d1 centerOfMassFrame3d2 constraint =
                 (Transform3d.pointRelativeTo centerOfMassFrame3d2 pivot2)
                 (Transform3d.directionRelativeTo centerOfMassFrame3d2 axis2)
 
-        Lock pivot1 x1 y1 z1 pivot2 x2 y2 z2 ->
+        Lock frame1 frame2 ->
             Lock
-                (Transform3d.pointRelativeTo centerOfMassFrame3d1 pivot1)
-                (Transform3d.directionRelativeTo centerOfMassFrame3d1 x1)
-                (Transform3d.directionRelativeTo centerOfMassFrame3d1 y1)
-                (Transform3d.directionRelativeTo centerOfMassFrame3d1 z1)
-                (Transform3d.pointRelativeTo centerOfMassFrame3d2 pivot2)
-                (Transform3d.directionRelativeTo centerOfMassFrame3d2 x2)
-                (Transform3d.directionRelativeTo centerOfMassFrame3d2 y2)
-                (Transform3d.directionRelativeTo centerOfMassFrame3d2 z2)
+                (Transform3d.relativeTo centerOfMassFrame3d1 frame1)
+                (Transform3d.relativeTo centerOfMassFrame3d2 frame2)
 
         Distance length ->
             Distance length
@@ -80,16 +74,10 @@ relativeToCenterOfMassFlipped centerOfMassFrame3d1 centerOfMassFrame3d2 constrai
                 (Transform3d.pointRelativeTo centerOfMassFrame3d2 pivot1)
                 (Transform3d.directionRelativeTo centerOfMassFrame3d2 axis1)
 
-        Lock pivot1 x1 y1 z1 pivot2 x2 y2 z2 ->
+        Lock frame1 frame2 ->
             Lock
-                (Transform3d.pointRelativeTo centerOfMassFrame3d1 pivot2)
-                (Transform3d.directionRelativeTo centerOfMassFrame3d1 x2)
-                (Transform3d.directionRelativeTo centerOfMassFrame3d1 y2)
-                (Transform3d.directionRelativeTo centerOfMassFrame3d1 z2)
-                (Transform3d.pointRelativeTo centerOfMassFrame3d2 pivot1)
-                (Transform3d.directionRelativeTo centerOfMassFrame3d2 x1)
-                (Transform3d.directionRelativeTo centerOfMassFrame3d2 y1)
-                (Transform3d.directionRelativeTo centerOfMassFrame3d2 z1)
+                (Transform3d.relativeTo centerOfMassFrame3d1 frame2)
+                (Transform3d.relativeTo centerOfMassFrame3d2 frame1)
 
         Distance length ->
             Distance length

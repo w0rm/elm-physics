@@ -17,9 +17,10 @@ import Internal.Constraint exposing (Constraint(..))
 import Internal.Contact exposing (PairGroup, SolverContact)
 import Internal.ContactCache as Cache exposing (ContactCache)
 import Internal.ContactId as ContactId
+import Internal.Matrix3 as Mat3
 import Internal.Shape exposing (CenterOfMassCoordinates)
 import Internal.SolverBody exposing (SolverBody)
-import Internal.Transform3d as Transform3d
+import Internal.Transform3d as Transform3d exposing (Transform3d)
 import Internal.Vector3 as Vec3 exposing (Vec3)
 
 
@@ -322,12 +323,12 @@ addConstraintEquations ctx body1 body2 warmStartList sign constraint acc =
                 , hinge = acc.hinge + 1
             }
 
-        Lock pivot1 x1 y1 z1 pivot2 x2 y2 z2 ->
+        Lock frame1 frame2 ->
             { acc
                 | equations =
                     acc.equations
-                        |> addPointToPointConstraintEquations ctx body1 body2 warmStartList sign (2048 + acc.lock * 8) pivot1 pivot2
-                        |> addLockRotationalConstraintEquations ctx body1 body2 (2048 + acc.lock * 8 + 3) x1 x2 y1 y2 z1 z2
+                        |> addPointToPointConstraintEquations ctx body1 body2 warmStartList sign (2048 + acc.lock * 8) (Transform3d.originPoint frame1) (Transform3d.originPoint frame2)
+                        |> addLockRotationalConstraintEquations ctx body1 body2 (2048 + acc.lock * 8 + 3) frame1 frame2
                 , lock = acc.lock + 1
             }
 
@@ -381,71 +382,134 @@ addDistanceConstraintEquations ctx body1 body2 warmStartList sign key distance e
         seed =
             sign * Cache.lookup -1 key 0 warmStartList
     in
-    softConstraintEquation ctx body1 body2 jacobian c key seed :: equations
+    softConstraintEquation ctx (computeGimgt body1 body2 jacobian) jacobian c key seed :: equations
 
 
 addHingeRotationalConstraintEquations : Ctx -> Body -> Body -> Int -> Vec3 -> Vec3 -> List ConstraintEquation -> List ConstraintEquation
 addHingeRotationalConstraintEquations ctx body1 body2 key axis1 axis2 equations =
     let
-        worldAxis2 =
+        a =
+            Transform3d.directionPlaceIn body1.transform3d axis1
+
+        b =
             Transform3d.directionPlaceIn body2.transform3d axis2
 
-        ( ni1, ni2 ) =
-            Vec3.tangents (Transform3d.directionPlaceIn body1.transform3d axis1)
+        -- A hinge constrains a line. Both directions along it permit the same
+        -- free spin. Bisect the closer pair so opposite axes never cancel.
+        hingeAxis =
+            Vec3.normalize
+                (if Vec3.dot a b < 0 then
+                    Vec3.sub a b
+
+                 else
+                    Vec3.add a b
+                )
+
+        -- The bisector is half a swing from a: the same bounded quaternion
+        -- error used by a lock, with the twist about the hinge left free.
+        error =
+            Vec3.scale 2 (Vec3.cross a hingeAxis)
+
+        ( u, v ) =
+            Vec3.tangents hingeAxis
     in
-    equations
-        |> addRotationalEquation ctx body1 body2 key ni1 worldAxis2
-        |> addRotationalEquation ctx body1 body2 (key + 1) ni2 worldAxis2
+    addRotationalPair ctx body1 body2 key error u v equations
 
 
-addLockRotationalConstraintEquations : Ctx -> Body -> Body -> Int -> Vec3 -> Vec3 -> Vec3 -> Vec3 -> Vec3 -> Vec3 -> List ConstraintEquation -> List ConstraintEquation
-addLockRotationalConstraintEquations ctx body1 body2 key x1 x2 y1 y2 z1 z2 equations =
+addLockRotationalConstraintEquations : Ctx -> Body -> Body -> Int -> Transform3d CenterOfMassCoordinates {} -> Transform3d CenterOfMassCoordinates {} -> List ConstraintEquation -> List ConstraintEquation
+addLockRotationalConstraintEquations ctx body1 body2 key frame1 frame2 equations =
     let
-        worldX1 =
-            Transform3d.directionPlaceIn body1.transform3d x1
+        error =
+            Transform3d.rotationError
+                (Transform3d.placeIn body1.transform3d frame1)
+                (Transform3d.placeIn body2.transform3d frame2)
 
-        worldY1 =
-            Transform3d.directionPlaceIn body1.transform3d y1
-
-        worldZ1 =
-            Transform3d.directionPlaceIn body1.transform3d z1
-
-        worldX2 =
-            Transform3d.directionPlaceIn body2.transform3d x2
-
-        worldY2 =
-            Transform3d.directionPlaceIn body2.transform3d y2
-
-        worldZ2 =
-            Transform3d.directionPlaceIn body2.transform3d z2
+        k =
+            Mat3.add body1.invInertiaWorld body2.invInertiaWorld
     in
-    equations
-        |> addRotationalEquation ctx body1 body2 key worldX1 worldY2
-        |> addRotationalEquation ctx body1 body2 (key + 1) worldY1 worldZ2
-        |> addRotationalEquation ctx body1 body2 (key + 2) worldZ1 worldX2
+    if k.m12 == 0 && k.m13 == 0 && k.m23 == 0 then
+        equations
+            |> addRotationalEquation ctx key Vec3.xAxis k.m11 error
+            |> addRotationalEquation ctx (key + 1) Vec3.yAxis k.m22 error
+            |> addRotationalEquation ctx (key + 2) Vec3.zAxis k.m33 error
+
+    else
+        -- An impulse along the pivot changes relative angular velocity along
+        -- its column of K. Rows perpendicular to that column are independent
+        -- of the pivot, leaving the same 2×2 solve as a hinge. Use the largest
+        -- diagonal so the scaled column has components of magnitude ≤ 1.
+        let
+            ( axis, pivot, column ) =
+                if k.m11 - k.m22 >= 0 && k.m11 - k.m33 >= 0 then
+                    ( Vec3.xAxis, k.m11, { x = 1, y = k.m21 / k.m11, z = k.m31 / k.m11 } )
+
+                else if k.m22 - k.m33 >= 0 then
+                    ( Vec3.yAxis, k.m22, { x = k.m12 / k.m22, y = 1, z = k.m32 / k.m22 } )
+
+                else
+                    ( Vec3.zAxis, k.m33, { x = k.m13 / k.m33, y = k.m23 / k.m33, z = 1 } )
+
+            ( u, v ) =
+                Vec3.tangents column
+        in
+        equations
+            |> addRotationalEquation ctx key axis pivot error
+            |> addRotationalPair ctx body1 body2 (key + 1) error u v
 
 
-addRotationalEquation : Ctx -> Body -> Body -> Int -> Vec3 -> Vec3 -> List ConstraintEquation -> List ConstraintEquation
-addRotationalEquation ctx body1 body2 key ni nj equations =
+addRotationalPair : Ctx -> Body -> Body -> Int -> Vec3 -> Vec3 -> Vec3 -> List ConstraintEquation -> List ConstraintEquation
+addRotationalPair ctx body1 body2 key error u v equations =
     let
-        -- violation: the axes should stay perpendicular
-        c =
-            -(Vec3.dot ni nj)
+        kuu =
+            computeAngularGimgt body1 body2 u u
 
-        -- wA = Vec3.cross nj ni, vB = Vec3.zero, wB = Vec3.cross ni nj
+        kvv =
+            computeAngularGimgt body1 body2 v v
+
+        kuv =
+            computeAngularGimgt body1 body2 u v
+    in
+    if kuv == 0 then
+        equations
+            |> addRotationalEquation ctx key u kuu error
+            |> addRotationalEquation ctx (key + 1) v kvv error
+
+    else
+        -- Eliminate the off-diagonal entry of the 2×2 inertia block once.
+        -- Pivot on the larger diagonal so the multiplier has magnitude ≤ 1.
+        -- The two scalar rows then apply the coupled angular impulse in one sweep.
+        let
+            ( primary, other, pivot ) =
+                if kuu - kvv >= 0 then
+                    ( u, v, kuu )
+
+                else
+                    ( v, u, kvv )
+
+            secondary =
+                Vec3.normalize (Vec3.sub other (Vec3.scale (kuv / pivot) primary))
+        in
+        equations
+            |> addRotationalEquation ctx key primary pivot error
+            |> addRotationalEquation ctx (key + 1) secondary (computeAngularGimgt body1 body2 secondary secondary) error
+
+
+addRotationalEquation : Ctx -> Int -> Vec3 -> Float -> Vec3 -> List ConstraintEquation -> List ConstraintEquation
+addRotationalEquation ctx key axis inverseMass error equations =
+    let
         jacobian =
-            { wAx = nj.y * ni.z - nj.z * ni.y
-            , wAy = nj.z * ni.x - nj.x * ni.z
-            , wAz = nj.x * ni.y - nj.y * ni.x
+            { wAx = -axis.x
+            , wAy = -axis.y
+            , wAz = -axis.z
             , vBx = 0
             , vBy = 0
             , vBz = 0
-            , wBx = ni.y * nj.z - ni.z * nj.y
-            , wBy = ni.z * nj.x - ni.x * nj.z
-            , wBz = ni.x * nj.y - ni.y * nj.x
+            , wBx = axis.x
+            , wBy = axis.y
+            , wBz = axis.z
             }
     in
-    softConstraintEquation ctx body1 body2 jacobian c key 0 :: equations
+    softConstraintEquation ctx inverseMass jacobian (Vec3.dot axis error) key 0 :: equations
 
 
 addPointToPointConstraintEquations : Ctx -> Body -> Body -> List ( Int, Int, WarmStart ) -> Float -> Int -> Vec3 -> Vec3 -> List ConstraintEquation -> List ConstraintEquation
@@ -488,7 +552,7 @@ addPointToPointConstraintEquations ctx body1 body2 warmStartList sign key pivot1
                 seed =
                     sign * Cache.lookup -1 (key + row) 0 warmStartList
             in
-            softConstraintEquation ctx body1 body2 jacobian c (key + row) seed :: acc
+            softConstraintEquation ctx (computeGimgt body1 body2 jacobian) jacobian c (key + row) seed :: acc
         )
         equations
         (List.indexedMap Tuple.pair Vec3.basis)
@@ -880,12 +944,8 @@ type alias ConstraintEquation =
     }
 
 
-softConstraintEquation : Ctx -> Body -> Body -> Jacobian -> Float -> Int -> Float -> ConstraintEquation
-softConstraintEquation ctx body1 body2 jacobian c featureKey seed =
-    let
-        k =
-            computeGimgt body1 body2 jacobian
-    in
+softConstraintEquation : Ctx -> Float -> Jacobian -> Float -> Int -> Float -> ConstraintEquation
+softConstraintEquation ctx k jacobian c featureKey seed =
     { jacobian = jacobian
     , mass =
         -- particles have no inertia for purely angular rows
@@ -904,8 +964,8 @@ softConstraintEquation ctx body1 body2 jacobian c featureKey seed =
 
 
 {-| a·(I1⁻¹+I2⁻¹)·b — the effective inverse mass coupling two angular-only
-rows (twist, rolling); computeGimgt would add invMass terms that only apply
-to rows with a unit linear part.
+rows (joint rotation, twist, rolling). Only rows with a unit linear part
+include the inverse masses added by computeGimgt.
 -}
 computeAngularGimgt : Body -> Body -> Vec3 -> Vec3 -> Float
 computeAngularGimgt bi bj a b =
