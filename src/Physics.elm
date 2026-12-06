@@ -49,8 +49,13 @@ module Physics exposing
 
 # Sleeping
 
-A body at rest for one second falls asleep and is skipped by the simulation
-until disturbed. This is automatic; these functions let you override it.
+For sleeping, the engine uses linear speed plus angular speed (in radians per
+second) times the body's bounding sphere radius. A dynamic body becomes eligible
+for automatic sleep when this stays below 0.1 m/s for one continuous second.
+
+Dynamic bodies connected by contacts or joints sleep and wake as a group.
+Contact with a moving kinematic body, or a joint to a static or kinematic body,
+keeps the group awake.
 
 @docs isSleeping, sleep, wake
 
@@ -954,24 +959,18 @@ applyAngularImpulse angularImpulse ((Types.Body body) as original) =
         original
 
 
-{-| Check if a body is asleep. A sleeping body holds its pose exactly and
-costs almost nothing to simulate. It wakes when disturbed: through any
-of the mutators on this page, or by contact with a moving body.
-
-Only dynamic bodies sleep — always `False` for static and kinematic bodies,
-which are not simulated to begin with.
-
+{-| Check if a body is asleep. While asleep, it holds its pose exactly.
+Returns `False` for static and kinematic bodies.
 -}
 isSleeping : Body -> Bool
 isSleeping (Types.Body body) =
     body.sleepTime - Const.sleepTimeLimit > 0
 
 
-{-| Put a dynamic body to sleep immediately, dropping its velocities and
-pending forces. Useful to spawn a scene already at rest, skipping the
-second of simulation it would take to settle. Sleep is only held while
-the body is supported — a body slept in mid-air wakes and falls on the
-next simulation step. Has no effect on static and kinematic bodies.
+{-| Put a dynamic body to sleep immediately, clearing its linear and angular
+velocities and its accumulated force and torque. A body with no contacts or
+joints resumes simulation on the next step. Has no effect on static and
+kinematic bodies.
 -}
 sleep : Body -> Body
 sleep ((Types.Body body) as original) =
@@ -1002,9 +1001,15 @@ sleep ((Types.Body body) as original) =
         original
 
 
-{-| Wake a sleeping body, restarting its rest timer. Applying forces or
-setting velocities wakes a body too — use `wake` to disturb a body without
-otherwise changing it, e.g. every frame to keep it from ever sleeping.
+{-| Reset a dynamic body's rest timer and wake it if asleep. Setting its
+velocity or applying a nonzero force, torque, or impulse also wakes it.
+
+When you remove a support or change gravity, collision rules, or joints,
+call `wake` on one dynamic body in each affected group that should move. On
+the next step, the wake propagates along contacts and joints between dynamic
+bodies that remain connected after the edit. To keep a body awake, call `wake`
+before each step.
+
 -}
 wake : Body -> Body
 wake ((Types.Body body) as original) =
