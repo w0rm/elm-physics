@@ -1,6 +1,6 @@
 module Boxes exposing (main)
 
-{-| This demo is used to test performance. It drops 5×5×5 boxes.
+{-| This demo is used to test performance. It drops 8×8×8 boxes.
 Try changing `boxesPerDimension` to drop even more!
 -}
 
@@ -19,7 +19,7 @@ import Point3d
 
 boxesPerDimension : number
 boxesPerDimension =
-    5
+    8
 
 
 main : Program () (Demo.Model Int ()) (Demo.Msg msg)
