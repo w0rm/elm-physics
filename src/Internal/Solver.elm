@@ -9,7 +9,7 @@ import Internal.ContactId as ContactId
 import Internal.Equation as Equation exposing (ConstraintEquation, ContactEquations, EquationsGroup, Jacobian, ManifoldData, PointEquation)
 import Internal.Islands as Islands exposing (Islands)
 import Internal.SolverBody as SolverBody exposing (SolverBody)
-import Internal.Vector3 as Vec3 exposing (Vec3)
+import Internal.Vector3 exposing (Vec3)
 
 
 {-| Integer min/max via subtraction, compiling to a direct JS `<` instead of
@@ -339,7 +339,7 @@ solve dt gravity iterations pairGroups maxId bodiesWithIds warmStart =
                 -- island had left (the iteration report).
                 finalState =
                     Islands.fold
-                        (solveOneIsland gravity (Const.precision * Vec3.length gravity) iterations fillingBody)
+                        (solveOneIsland iterations fillingBody)
                         { bodies = warmStartedBodies
                         , groups = []
                         , minRemainingIterations = iterations
@@ -658,12 +658,9 @@ type alias SolveAcc id =
 {-| Solve one island: a 2-body island skips the array round-trip, anything
 larger runs the full island PGS loop; both finish with the restitution pass.
 -}
-solveOneIsland : Vec3 -> Float -> Int -> SolverBody id -> List (EquationsGroup id) -> SolveAcc id -> SolveAcc id
-solveOneIsland gravity supportTolerance iterations fillingBody island acc =
-    if
-        islandWantsSleep island
-            && (supportTolerance == 0 || List.any (supportsIsland gravity supportTolerance) island)
-    then
+solveOneIsland : Int -> SolverBody id -> List (EquationsGroup id) -> SolveAcc id -> SolveAcc id
+solveOneIsland iterations fillingBody island acc =
+    if islandWantsSleep island then
         -- Every dynamic body in this connected component wants to sleep, so
         -- skip the velocity solve entirely and stamp the members asleep —
         -- `solved` then holds their poses. A new contact with an awake body
@@ -731,40 +728,6 @@ groupKeepsIslandAwake group =
                 _ :: _ ->
                     group.body1.body.kindInt /= 2 || group.body2.body.kindInt /= 2
            )
-
-
-{-| Internal contacts can hold a stack together in free fall. Under gravity an
-island also needs an external contact whose normal can push against gravity.
-The normal points from body1 to body2, so the reaction on body1 is reversed.
-Allow for roundoff on vertical walls by scaling the tolerance with gravity.
--}
-supportsIsland : Vec3 -> Float -> EquationsGroup id -> Bool
-supportsIsland gravity supportTolerance group =
-    if group.body1.body.kindInt == 2 && group.body2.body.kindInt == 2 then
-        False
-
-    else
-        List.any
-            (\manifold ->
-                case manifold.points of
-                    point :: _ ->
-                        let
-                            normal =
-                                point.data.normal
-
-                            alongGravity =
-                                normal.vBx * gravity.x + normal.vBy * gravity.y + normal.vBz * gravity.z
-                        in
-                        if group.body1.body.kindInt == 2 then
-                            alongGravity - supportTolerance > 0
-
-                        else
-                            alongGravity + supportTolerance < 0
-
-                    [] ->
-                        False
-            )
-            group.contacts
 
 
 {-| Stamp every dynamic body in a sleeping island with the asleep marker.

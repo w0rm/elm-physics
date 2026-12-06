@@ -9,9 +9,7 @@ under a kinematic platform that starts moving.
 
 -}
 
-import Angle
 import AngularSpeed
-import Axis3d
 import Block3d
 import Duration
 import Expect
@@ -433,64 +431,6 @@ suite =
                     |> List.filter (\( id, body ) -> id > 0 && Physics.isSleeping body)
                     |> List.length
                     |> Expect.equal 3
-        , test "removing the floor wakes a sleeping stack with warm or cold contacts" <|
-            \_ ->
-                let
-                    step ( bodies, contacts ) =
-                        Physics.simulate { onEarth | contacts = contacts } bodies
-
-                    ( settled, lastContacts ) =
-                        List.foldl (\_ -> step)
-                            ( [ ( 0, floorBody )
-                              , ( 1, unitBox |> Physics.moveTo (Point3d.meters 0 0 0.5) )
-                              , ( 2, unitBox |> Physics.moveTo (Point3d.meters 0 0 1.5) )
-                              ]
-                            , Physics.emptyContacts
-                            )
-                            (List.range 1 300)
-
-                    stack =
-                        List.filter (\( id, _ ) -> id /= 0) settled
-
-                    falls contacts =
-                        let
-                            ( after, _ ) =
-                                step ( stack, contacts )
-                        in
-                        List.map2
-                            (\( _, before ) ( _, body ) ->
-                                Physics.isSleeping before && not (Physics.isSleeping body) && z body < z before
-                            )
-                            stack
-                            after
-                in
-                Expect.equal ( [ True, True ], [ True, True ] ) ( falls lastContacts, falls Physics.emptyContacts )
-        , test "a sleeping pair touching only a vertical wall falls" <|
-            \_ ->
-                let
-                    after =
-                        run 1
-                            [ ( 0, floorBody |> Physics.rotateAround Axis3d.y (Angle.degrees 90) )
-                            , ( 1, unitBox |> Physics.moveTo (Point3d.meters 0.4995 0 3) |> Physics.sleep )
-                            , ( 2, unitBox |> Physics.moveTo (Point3d.meters 0.4995 0 3.9995) |> Physics.sleep )
-                            ]
-                in
-                case ( lookup 1 after, lookup 2 after ) of
-                    ( Just bottom, Just top ) ->
-                        ( z bottom < 3, z top < 3.9995 ) |> Expect.equal ( True, True )
-
-                    _ ->
-                        Expect.fail "boxes missing from simulation output"
-        , test "touching dynamic bodies can stay asleep in zero gravity" <|
-            \_ ->
-                let
-                    ( after, _ ) =
-                        Physics.simulate { onEarth | gravity = Vector3d.zero }
-                            [ ( 1, Physics.sleep unitBox )
-                            , ( 2, unitBox |> Physics.moveTo (Point3d.meters 0 0 0.9995) |> Physics.sleep )
-                            ]
-                in
-                List.map (Tuple.second >> Physics.isSleeping) after |> Expect.equal [ True, True ]
         , test "sleep puts a supported body to sleep immediately, skipping the settle" <|
             \_ ->
                 let
